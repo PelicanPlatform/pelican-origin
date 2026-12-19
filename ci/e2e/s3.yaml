@@ -1,4 +1,4 @@
-# An S3 server, versitygw, for the s3 origin, served over TLS with a
+# An S3 server, versitygw, for the S3 origins, served over TLS with a
 # certificate from the test CA.  Its name must not start with "s3.": XRootD's
 # S3 plugin signs requests for the region that follows (s3.<region>.), and
 # otherwise for us-east-1, whatever region is configured.
@@ -25,7 +25,7 @@ spec:
             - sh
             - -c
             - >-
-              mkdir -p /srv/s3/e2e-bucket &&
+              mkdir -p /srv/s3/e2e-bucket /srv/s3/e2e-bucket-v2 &&
               exec versitygw --port :7070 --cert /tls/tls.crt --key /tls/tls.key
               --access "$ACCESS_KEY" --secret "$SECRET_KEY" posix /srv/s3
           env:

@@ -1,0 +1,25 @@
+# Native backend, accessing files as the token's subject.
+sitename: E2E_MULTIUSERV2
+serverHostname: multiuserv2-pelican-origin.e2e.svc.cluster.local
+origin:
+  storageType: posixv2
+  multiuser: true
+  exports:
+    - FederationPrefix: /e2e/multiuserv2
+      StoragePrefix: /data
+      Capabilities: [Reads, Writes, Listings, DirectReads]
+storage:
+  type: pvc
+  pvc: {storageClass: local-path, size: 1Gi}
+issuerKey: {existingSecret: multiuserv2-issuer-key}
+webPassword: {existingSecret: e2e-web-password}
+# As in multiuser-values.yaml
+extraVolumes:
+  - name: e2e-ca
+    configMap: {name: e2e-ca}
+  - name: e2e-users
+    configMap: {name: e2e-users}
+extraVolumeMounts:
+  - {name: e2e-ca, mountPath: /certs}
+  - {name: e2e-users, mountPath: /etc/passwd, subPath: passwd}
+  - {name: e2e-users, mountPath: /etc/group, subPath: group}

@@ -1,0 +1,16 @@
+# Native S3 backend, over TLS.  The test writes 6 MiB because in Pelican
+# v26.0.3 this backend cannot write less than 5 MiB; see the README.
+sitename: E2E_S3V2
+serverHostname: s3v2-pelican-origin.e2e.svc.cluster.local
+origin:
+  storageType: s3v2
+  exports:
+    - FederationPrefix: /e2e/s3v2
+      S3Bucket: e2e-bucket-v2
+      Capabilities: [Reads, Writes, Listings, DirectReads]
+  s3:
+    serviceUrl: https://objectstore.e2e.svc.cluster.local:7070
+    region: us-east-1
+    existingSecret: e2e-s3
+issuerKey: {existingSecret: s3v2-issuer-key}
+webPassword: {existingSecret: e2e-web-password}

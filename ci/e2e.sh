@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end test of the chart.  Starts a throwaway k3s cluster in Docker,
 # with cert-manager, a test CA, a federation (a director and a registry) and
-# an S3 server; installs the chart three ways (ci/e2e/*-values.yaml); and
+# an S3 server; installs the chart several ways (ci/e2e/*-values.yaml); and
 # moves data through the federation with the Pelican client.  Then it
 # upgrades, uninstalls and reinstalls one origin, to check that its data and
 # registration survive.
@@ -25,7 +25,7 @@ CLUSTER="${E2E_CLUSTER:-pelican-origin-e2e}"
 NS=e2e
 POD_CIDR=10.42.0.0/16  # k3s default
 FED="fed.${NS}.svc.cluster.local"
-RELEASES=(posix posixv2 s3)
+RELEASES=(posix posixv2 s3 s3v2 multiuser multiuserv2)
 
 # The image the origins run; the federation and client use it too.
 IMAGE=$(helm template e2e . -f ci/e2e/common-values.yaml -f ci/e2e/posix-values.yaml \
@@ -103,21 +103,23 @@ namespace_issuer() {
     | awk -F'issuer=' 'tolower($1) == "x-pelican-authorization: " {split($2, a, ","); print a[1]; exit}'
 }
 
-# token <release>: has the origin sign a token for its whole namespace, with
-# its own key and as the namespace's issuer, and stores it in the client pod
-# as /tmp/<release>.tok.  Fails until the director knows the namespace.
+# token <release> [subject]: has the origin sign a token for its whole
+# namespace, with its own key and as the namespace's issuer, and stores it in
+# the client pod as /tmp/<release>.tok.  Fails until the director knows the
+# namespace.
 token() {
   local issuer
   issuer=$(namespace_issuer "$1")
   [[ -n "${issuer}" ]] || return 1
   origin "$1" pelican-server origin token create --issuer "${issuer}" \
-    --audience https://wlcg.cern.ch/jwt/v1/any --subject e2e \
+    --audience https://wlcg.cern.ch/jwt/v1/any --subject "${2:-alice}" \
     --scope storage.read:/ --scope storage.create:/ --scope storage.modify:/ \
     --lifetime 3600 2> /dev/null | tail -n 1 \
     | kubectl -n "${NS}" exec -i client -- sh -c "cat > /tmp/$1.tok"
 }
 
-# HTTP status of a request through the director, without a token
+# HTTP status of a request through the director; without a token, unless the
+# extra curl arguments give one
 director_status() {
   local method=$1 path=$2
   shift 2
@@ -188,6 +190,14 @@ client sh -c "echo '${web_password}' > /tmp/pw && pelican-server generate passwo
 client cat /tmp/server-web-passwd > "${WORK}/server-web-passwd"
 kubectl -n "${NS}" create secret generic e2e-web-password --from-file="${WORK}/server-web-passwd" > /dev/null
 
+# Users for the multi-user origins to map tokens to
+for db in passwd group; do
+  client cat "/etc/${db}" > "${WORK}/${db}"
+done
+printf '%s:x:%s:%s::/nonexistent:/sbin/nologin\n' alice 20001 20001 bob 20002 20002 >> "${WORK}/passwd"
+printf '%s:x:%s:\n' alice 20001 bob 20002 >> "${WORK}/group"
+kubectl -n "${NS}" create configmap e2e-users --from-file="${WORK}/passwd" --from-file="${WORK}/group" > /dev/null
+
 apply federation
 kubectl -n "${NS}" rollout status deploy/fed --timeout=300s > /dev/null
 kubectl -n "${NS}" rollout status deploy/objectstore --timeout=300s > /dev/null
@@ -227,11 +237,33 @@ log "posix: public reads need no token"
 client pelican object get --direct "pelican://${FED}/e2e/posix/in.bin" /tmp/public.bin
 client cmp /tmp/in.bin /tmp/public.bin
 
-for release in posixv2 s3; do
+for release in posixv2 s3 s3v2 multiuser multiuserv2; do
   log "${release}: private reads need a token"
   code=$(director_status GET "/e2e/${release}/in.bin")
   [[ "${code}" == 401 || "${code}" == 403 ]] || fail "${release}: read without a token got ${code}"
 done
+
+# HTTP status of a read through the director, with the release's current token
+status_with_token() {
+  client sh -c "echo \"Authorization: Bearer \$(cat /tmp/$1.tok)\" > /tmp/$1.hdr"
+  director_status GET "/e2e/$1/in.bin" --location-trusted -H "@/tmp/$1.hdr"
+}
+for release in multiuser multiuserv2; do
+  log "${release}: an upload belongs to the token's subject, and nobody else can read it if it is private"
+  owner=$(origin "${release}" stat -c '%U:%G' /data/in.bin)
+  [[ "${owner}" == alice:alice ]] || fail "${release}: alice's upload belongs to ${owner}"
+  origin "${release}" chmod 600 /data/in.bin
+  code=$(status_with_token "${release}")
+  [[ "${code}" == 200 ]] || fail "${release}: alice reading her own file got ${code}"
+  token "${release}" bob
+  code=$(status_with_token "${release}")
+  [[ "${code}" == 403 ]] || fail "${release}: bob reading alice's private file got ${code}"
+done
+
+log "multiuser: the osdf-origin image can be kept from contacting the OSDF"
+xrootd_cfg=$(origin multiuser cat /run/pelican/xrootd/origin/xrootd.cfg)
+[[ "${xrootd_cfg}" == *"all.export /e2e/multiuser"* ]] || fail "multiuser: unexpected xrootd.cfg"
+[[ "${xrootd_cfg}" != *osgstorage.org* ]] || fail "multiuser: XRootD is configured to contact the OSDF"
 
 log "posix: the web UI accepts the password from the Secret"
 client curl -fsS -o /dev/null -X POST -H 'Content-Type: application/json' \
