@@ -1,0 +1,25 @@
+# Native backend: private reads and writes, the embedded issuer, and OIDC
+# login instead of a password.
+# Each origin needs its own sitename: the registry ties the name to one server.
+sitename: E2E_POSIXV2
+serverHostname: posixv2-pelican-origin.e2e.svc.cluster.local
+origin:
+  storageType: posixv2
+  exports:
+    - FederationPrefix: /e2e/posixv2
+      StoragePrefix: /data
+      Capabilities: [Reads, Writes, Listings, DirectReads]
+storage:
+  type: pvc
+  pvc: {storageClass: local-path, size: 1Gi}
+issuerKey: {existingSecret: posixv2-issuer-key}
+oidc:
+  enabled: true
+  existingSecret: e2e-oidc
+  adminGroups: [e2e-admins]
+issuer:
+  enabled: true
+  authorizationTemplates:
+    - prefix: /
+      actions: [read, create, modify]
+      groups: [e2e-users]

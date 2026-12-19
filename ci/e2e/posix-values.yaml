@@ -1,0 +1,18 @@
+# XRootD backend: public reads, writes with a token, the default LoadBalancer
+# Service, and a password for the web UI.
+# Each origin needs its own sitename: the registry ties the name to one server.
+sitename: E2E_POSIX
+serverHostname: posix-pelican-origin.e2e.svc.cluster.local
+origin:
+  storageType: posix
+  exports:
+    - FederationPrefix: /e2e/posix
+      StoragePrefix: /data
+      Capabilities: [PublicReads, Writes, Listings, DirectReads]
+storage:
+  type: pvc
+  pvc: {storageClass: local-path, size: 1Gi}
+issuerKey: {existingSecret: posix-issuer-key}
+webPassword: {existingSecret: e2e-web-password}
+service:
+  type: LoadBalancer

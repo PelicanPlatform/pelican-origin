@@ -1,0 +1,46 @@
+# An S3 server, versitygw, for the s3 origin, served over TLS with a
+# certificate from the test CA.  Its name must not start with "s3.": XRootD's
+# S3 plugin signs requests for the region that follows (s3.<region>.), and
+# otherwise for us-east-1, whatever region is configured.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: objectstore}
+spec:
+  dnsNames: [objectstore.e2e.svc.cluster.local]
+  secretName: objectstore-tls
+  issuerRef: {name: e2e-ca, kind: ClusterIssuer}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: objectstore}
+spec:
+  selector: {matchLabels: {app: objectstore}}
+  template:
+    metadata: {labels: {app: objectstore}}
+    spec:
+      containers:
+        - name: versitygw
+          image: versity/versitygw:v1.12.0
+          command:
+            - sh
+            - -c
+            - >-
+              mkdir -p /srv/s3/e2e-bucket &&
+              exec versitygw --port :7070 --cert /tls/tls.crt --key /tls/tls.key
+              --access "$ACCESS_KEY" --secret "$SECRET_KEY" posix /srv/s3
+          env:
+            - name: ACCESS_KEY
+              valueFrom: {secretKeyRef: {name: e2e-s3, key: access.key}}
+            - name: SECRET_KEY
+              valueFrom: {secretKeyRef: {name: e2e-s3, key: secret.key}}
+          volumeMounts:
+            - {name: tls, mountPath: /tls}
+      volumes:
+        - {name: tls, secret: {secretName: objectstore-tls}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: objectstore}
+spec:
+  selector: {app: objectstore}
+  ports: [{name: https, port: 7070}]

@@ -1,0 +1,19 @@
+# XRootD S3 backend over TLS, with credentials from a Secret, and logs to
+# the container's output instead of a PVC.
+# Each origin needs its own sitename: the registry ties the name to one server.
+sitename: E2E_S3
+serverHostname: s3-pelican-origin.e2e.svc.cluster.local
+origin:
+  storageType: s3
+  exports:
+    - FederationPrefix: /e2e/s3
+      S3Bucket: e2e-bucket
+      Capabilities: [Reads, Writes, Listings, DirectReads]
+  s3:
+    serviceUrl: https://objectstore.e2e.svc.cluster.local:7070
+    region: us-east-1
+    existingSecret: e2e-s3
+issuerKey: {existingSecret: s3-issuer-key}
+webPassword: {existingSecret: e2e-web-password}
+logging:
+  persistence: {enabled: false}

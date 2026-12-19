@@ -7,8 +7,8 @@ name: Publish Helm Chart
 #   push to main      ->  pelican-ci/pelican-origin:<Chart.yaml version>-dev.<run>+<sha>
 #   tag v<X.Y.Z>      ->  pelican-ci/pelican-origin:<X.Y.Z>
 #
-# A tag must match the version in Chart.yaml, and a release version is
-# pushed only once.
+# Nothing is pushed unless the end-to-end test (e2e.yaml) passes.  A tag must
+# match the version in Chart.yaml, and a release version is pushed only once.
 
 on:
   push:
@@ -31,8 +31,13 @@ env:
   CI_REPO: hub.osg-htc.org/pelican-ci
 
 jobs:
+  e2e:
+    name: End-to-end test
+    uses: ./.github/workflows/e2e.yaml
+
   publish:
     name: Package and push
+    needs: e2e
     if: github.repository_owner == 'PelicanPlatform'
     environment: harbor-ci
     runs-on: ubuntu-latest

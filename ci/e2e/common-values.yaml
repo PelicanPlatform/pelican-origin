@@ -1,0 +1,26 @@
+# Settings every origin in the test shares.
+federation:
+  discoveryUrl: https://fed.e2e.svc.cluster.local
+origin:
+  # Not the default osdf-origin image: whatever the discovery URL, that one
+  # defaults to the OSDF's production redirector and monitoring hosts.
+  image: {repository: hub.osg-htc.org/pelican_platform/origin}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 2Gi}
+tls:
+  certManager:
+    issuerRef: {name: e2e-ca, kind: ClusterIssuer}
+logging:
+  persistence: {storageClass: local-path, size: 1Gi}
+database:
+  persistence: {storageClass: local-path, size: 1Gi}
+service:
+  type: ClusterIP
+# Trust the test CA, as the README describes for a private CA.
+extraVolumes:
+  - name: e2e-ca
+    configMap: {name: e2e-ca}
+extraVolumeMounts:
+  - name: e2e-ca
+    mountPath: /certs

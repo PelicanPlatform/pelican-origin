@@ -136,6 +136,8 @@ kubectl create secret generic origin-bucket-keys \
 All exports share those credentials.
 To give an export its own, mount them with `extraVolumes` and set that export's `S3AccessKeyfile` and `S3SecretKeyfile`.
 
+`s3` ignores `origin.s3.region` ([known issue](https://github.com/PelicanPlatform/xrootd-s3-http/issues/67)): it signs requests for `us-east-1`, or for `<region>` if the endpoint's hostname starts with `s3.<region>.`.
+
 ### Other backends
 
 The remaining storage types are configured through `extraPelicanConfig`.
@@ -231,7 +233,9 @@ For a federation other than the OSDF, set `federation.discoveryUrl`, and set `or
 ## Development
 
 ```bash
-ci/test.sh    # needs only helm
+ci/test.sh    # lints and renders the chart; needs only helm
+ci/e2e.sh     # installs it in a throwaway k3s cluster with a test federation;
+              # needs docker, kubectl, helm and openssl, and takes a few minutes
 ```
 
 To release, bump `version` in `Chart.yaml`, push a matching tag (`v0.1.0` for version `0.1.0`), and run the "Promote Helm Chart" workflow once the tag's build passes.

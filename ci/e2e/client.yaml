@@ -1,0 +1,19 @@
+# A pod to run the Pelican client in, trusting the test CA.
+apiVersion: v1
+kind: Pod
+metadata: {name: client}
+spec:
+  containers:
+    - name: client
+      image: "@IMAGE@"
+      command:
+        - bash
+        - -c
+        - cp /certs/ca.crt /etc/pki/ca-trust/source/anchors/ && update-ca-trust extract && touch /tmp/ready && exec sleep infinity
+      readinessProbe:
+        exec: {command: [test, -e, /tmp/ready]}
+        periodSeconds: 2
+      volumeMounts:
+        - {name: ca, mountPath: /certs}
+  volumes:
+    - {name: ca, configMap: {name: e2e-ca}}
