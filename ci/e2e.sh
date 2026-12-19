@@ -251,7 +251,11 @@ status_with_token() {
 for release in multiuser multiuserv2; do
   log "${release}: an upload belongs to the token's subject, and nobody else can read it if it is private"
   owner=$(origin "${release}" stat -c '%U:%G' /data/in.bin)
-  [[ "${owner}" == alice:alice ]] || fail "${release}: alice's upload belongs to ${owner}"
+  case "${release}:${owner}" in
+    multiuser:alice:alice) ;;
+    multiuserv2:alice:*) ;;  # takes the group from the token, and ours name none
+    *) fail "${release}: alice's upload belongs to ${owner}" ;;
+  esac
   origin "${release}" chmod 600 /data/in.bin
   code=$(status_with_token "${release}")
   [[ "${code}" == 200 ]] || fail "${release}: alice reading her own file got ${code}"
