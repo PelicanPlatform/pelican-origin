@@ -261,7 +261,13 @@ for release in multiuser multiuserv2; do
   [[ "${code}" == 200 ]] || fail "${release}: alice reading her own file got ${code}"
   token "${release}" bob
   code=$(status_with_token "${release}")
-  [[ "${code}" == 403 ]] || fail "${release}: bob reading alice's private file got ${code}"
+  # The native backend answers 404 for any file that the user cannot open.
+  # Alice just read this one, so it does exist.
+  [[ "${code}" == 403 || "${release}:${code}" == multiuserv2:404 ]] \
+    || fail "${release}: bob reading alice's private file got ${code}"
+  origin "${release}" chmod 644 /data/in.bin
+  code=$(status_with_token "${release}")
+  [[ "${code}" == 200 ]] || fail "${release}: bob reading a file open to all got ${code}"
 done
 
 log "multiuser: the osdf-origin image can be kept from contacting the OSDF"
