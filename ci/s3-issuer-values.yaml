@@ -1,0 +1,41 @@
+# A private S3 bucket, with the origin issuing tokens to members of a group.
+serverHostname: s3-origin.example.org
+sitename: EXAMPLE_S3_ORIGIN
+
+origin:
+  storageType: s3
+  s3:
+    serviceUrl: https://s3.example.org
+    region: us-east-1
+    existingSecret: origin-bucket-keys
+  exports:
+    - FederationPrefix: /example/simulations
+      S3Bucket: simulations
+      Capabilities: ["Reads", "Writes", "Listings", "DirectReads"]
+
+issuer:
+  enabled: true
+  authorizationTemplates:
+    - prefix: /
+      actions: [read, create, modify]
+      groups: ["simulation-team"]
+
+oidc:
+  enabled: true
+  existingSecret: origin-oidc
+  adminGroups: ["origin-admins"]
+
+issuerKey:
+  existingSecret: origin-issuer-key
+
+service:
+  annotations:
+    external-dns.alpha.kubernetes.io/hostname: s3-origin.example.org
+
+logging:
+  persistence:
+    storageClass: standard
+
+database:
+  persistence:
+    storageClass: standard

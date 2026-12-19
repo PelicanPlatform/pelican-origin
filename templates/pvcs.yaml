@@ -1,0 +1,9 @@
+{{- if eq .Values.storage.type "pvc" }}
+{{ include "pelican-origin.pvc" (dict "root" . "suffix" "data" "pvc" .Values.storage.pvc) }}
+---
+{{- end }}
+{{- if .Values.logging.persistence.enabled }}
+{{ include "pelican-origin.pvc" (dict "root" . "suffix" "logging" "pvc" .Values.logging.persistence) }}
+---
+{{- end }}
+{{ include "pelican-origin.pvc" (dict "root" . "suffix" "database" "pvc" .Values.database.persistence) }}

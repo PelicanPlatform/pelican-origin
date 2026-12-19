@@ -1,0 +1,12 @@
+# Helm
+*.tgz
+charts/
+
+# Editor / OS
+*.swp
+*.bak
+*.tmp
+*~
+.DS_Store
+.idea/
+.vscode/

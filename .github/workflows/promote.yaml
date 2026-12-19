@@ -1,0 +1,175 @@
+name: Promote Helm Chart
+
+# Copies a released chart version from the CI repo, pelican-ci, where
+# publish.yaml pushed it, to the release repo, pelican_platform, once a
+# reviewer for the chart-promotion environment approves.
+#
+# The chart is copied by digest, so what lands in pelican_platform is
+# exactly what CI built and the reviewer saw, not a rebuild.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The chart version to promote, e.g. 0.1.0 (the tag is v0.1.0)"
+        required: true
+        type: string
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  CI_REPO: hub.osg-htc.org/pelican-ci
+  RELEASE_REPO: hub.osg-htc.org/pelican_platform
+
+jobs:
+  # Determine what to promote, and list it in the run summary for the
+  # reviewers.  This must be its own job, because none of a job's steps run
+  # until its environment's reviewers approve it.
+  validate:
+    name: Validate ${{ inputs.version }}
+    if: github.repository_owner == 'PelicanPlatform'
+    outputs:
+      digest: ${{ steps.check.outputs.digest }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up ORAS
+        run: .github/scripts/install-oras.sh
+
+      - name: Check the version
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || [[ "${VERSION}" == *dev* ]]; then
+            echo "::error::${VERSION} is not a release version, such as 0.1.0 or 0.2.0-rc.1"
+            exit 1
+          fi
+
+          tag="v${VERSION}"
+          if ! commit=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${tag}" --jq .sha 2> /dev/null); then
+            echo "::error::Tag ${tag} does not exist"
+            exit 1
+          fi
+
+          # Both repos are public, so these lookups need no credentials.
+          source_ref="${CI_REPO}/pelican-origin:${VERSION}"
+          if ! digest=$(oras manifest fetch --descriptor "${source_ref}" | jq -r .digest); then
+            echo "::error::${source_ref} not found; did the build for ${tag} succeed?"
+            exit 1
+          fi
+
+          target_ref="${RELEASE_REPO}/pelican-origin:${VERSION}"
+          if output=$(oras manifest fetch --descriptor "${target_ref}" 2>&1); then
+            echo "::error::${target_ref} already exists, as $(jq -r .digest <<< "${output}")"
+            exit 1
+          elif ! grep -qi 'not found' <<< "${output}"; then
+            echo "::error::Could not check for ${target_ref}: ${output}"
+            exit 1
+          fi
+
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "## Promotion of pelican-origin ${VERSION}"
+            echo
+            echo "From \`${source_ref}\` to \`${target_ref}\`,"
+            echo "built from ${tag} ([\`${commit:0:7}\`](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${commit})):"
+            echo
+            echo "- \`${digest}\`"
+          } | tee -a "${GITHUB_STEP_SUMMARY}"
+
+  approve:
+    name: Approve ${{ inputs.version }}
+    needs: validate
+    environment: chart-promotion
+    permissions:
+      # Read the run's review history.
+      actions: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record and check the approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          reviews=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals" \
+            | jq '[.[] | select(any(.environments[]; .name == "chart-promotion"))]')
+
+          {
+            echo "## Approval"
+            echo
+            jq -r 'if length == 0 then "- None found" else .[]
+                | "- \(.state) by @\(.user.login)"
+                  + (if (.comment // "") != "" then ": " + (.comment | gsub("\n"; "\n  ")) else "" end)
+              end' <<< "${reviews}"
+          } | tee -a "${GITHUB_STEP_SUMMARY}"
+
+          # The environment's protection rules pass without an approval if it
+          # has no required reviewers, e.g., because GitHub created it when
+          # this workflow first referred to it.
+          if ! jq -e 'any(.[]; .state == "approved")' <<< "${reviews}" > /dev/null; then
+            echo "::error::Found no approval; does chart-promotion have required reviewers?"
+            exit 1
+          fi
+
+  promote:
+    name: Promote ${{ inputs.version }}
+    needs: [validate, approve]
+    environment: harbor-promote
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+      DIGEST: ${{ needs.validate.outputs.digest }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up ORAS
+        run: .github/scripts/install-oras.sh
+
+      # ORAS keeps one credential per registry host, so this account must be
+      # able to read the CI repo and write the release one.  The credentials
+      # go through the environment because robot account names contain "$".
+      - name: Log in to OSG Harbor
+        env:
+          REGISTRY_USERNAME: ${{ secrets.PELICAN_HARBOR_PUSH_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.PELICAN_HARBOR_PUSH_PASSWORD }}
+        run: |
+          printf '%s' "${REGISTRY_PASSWORD}" | \
+            oras login "${RELEASE_REPO%%/*}" --username "${REGISTRY_USERNAME}" --password-stdin
+
+      - name: Copy the chart
+        run: |
+          set -euo pipefail
+          target_ref="${RELEASE_REPO}/pelican-origin:${VERSION}"
+          oras cp "${CI_REPO}/pelican-origin@${DIGEST}" "${target_ref}"
+
+          actual=$(oras manifest fetch --descriptor "${target_ref}" | jq -r .digest)
+          if [[ "${actual}" != "${DIGEST}" ]]; then
+            echo "::error::${target_ref} is ${actual}, but should be ${DIGEST}"
+            exit 1
+          fi
+          {
+            echo "## Promoted"
+            echo
+            echo "- \`${target_ref}\` (\`${actual}\`)"
+          } | tee -a "${GITHUB_STEP_SUMMARY}"

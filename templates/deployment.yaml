@@ -1,0 +1,251 @@
+{{- $fullname := include "pelican-origin.fullname" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "pelican-origin.labels" . | nindent 4 }}
+spec:
+  # The origin keeps its state in a SQLite database, so only one may run at a time.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "pelican-origin.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/pelican-config: {{ include (print $.Template.BasePath "/configmap-pelican.yaml") . | sha256sum }}
+        {{- if .Values.xrootd.extraConfig }}
+        checksum/xrootd-config: {{ .Values.xrootd.extraConfig | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "pelican-origin.labels" . | nindent 8 }}
+    spec:
+      # Allow Pelican to drain connections
+      terminationGracePeriodSeconds: {{ max (int .Values.origin.shutdownTimeoutSeconds) 0 }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      hostNetwork: {{ .Values.hostNetwork }}
+      {{- if .Values.hostNetwork }}
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- end }}
+      {{- if .Values.server.resolveHostnameLocally }}
+      hostAliases:
+        - ip: "127.0.0.1"
+          hostnames:
+            - {{ .Values.serverHostname | quote }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: pelican-origin
+          image: "{{ .Values.origin.image.repository }}:{{ .Values.origin.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.origin.image.pullPolicy }}
+          {{- if .Values.sleep }}
+          command: ["sleep", "infinity"]
+          {{- end }}
+          {{- with .Values.origin.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.extraEnv }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            {{- if include "pelican-origin.usesXrootd" . }}
+            - name: pelican
+              containerPort: {{ .Values.server.originPort }}
+              protocol: TCP
+            {{- end }}
+            - name: pelican-webui
+              containerPort: {{ .Values.server.webPort }}
+              protocol: TCP
+          {{- if not .Values.sleep }}
+          {{- range $probe := list "startupProbe" "livenessProbe" "readinessProbe" }}
+          {{- with index $.Values $probe }}
+          {{ $probe }}:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- end }}
+          {{- end }}
+          volumeMounts:
+            - name: pelican-config
+              mountPath: /usr/share/pelican/config.d/00-base.yaml
+              subPath: 00-base.yaml
+              readOnly: true
+            - name: pelican-config
+              mountPath: /etc/pelican/config.d/50-instance.yaml
+              subPath: 50-instance.yaml
+              readOnly: true
+            {{- if .Values.extraPelicanConfig }}
+            - name: pelican-config
+              mountPath: /etc/pelican/config.d/90-extra.yaml
+              subPath: 90-extra.yaml
+              readOnly: true
+            {{- end }}
+            - name: database
+              mountPath: /var/lib/pelican
+            {{- if .Values.logging.persistence.enabled }}
+            - name: logging
+              mountPath: /var/log/pelican
+            {{- end }}
+            {{- if ne .Values.storage.type "none" }}
+            - name: data
+              mountPath: {{ .Values.storage.mountPath }}
+              readOnly: {{ .Values.storage.readOnly }}
+              {{- with .Values.storage.mountPropagation }}
+              mountPropagation: {{ . }}
+              {{- end }}
+            {{- end }}
+            - name: issuer-keys
+              mountPath: /etc/pelican/issuer-keys
+              readOnly: true
+            - name: tls-cert
+              mountPath: /etc/pelican/cert-orig
+              readOnly: true
+            {{- if .Values.oidc.enabled }}
+            - name: oidc-credentials
+              mountPath: /etc/pelican/oidc
+              readOnly: true
+            {{- end }}
+            {{- if .Values.webPassword.existingSecret }}
+            - name: web-passwd
+              mountPath: /etc/pelican/server-web-passwd
+              subPath: server-web-passwd
+              readOnly: true
+            {{- end }}
+            {{- if .Values.origin.s3.existingSecret }}
+            - name: s3-credentials
+              mountPath: /etc/pelican/s3
+              readOnly: true
+            {{- end }}
+            {{- if .Values.xrootd.extraConfig }}
+            - name: xrootd-config
+              mountPath: /etc/pelican/xrootd.conf
+              subPath: xrootd.conf
+              readOnly: true
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+        {{- with .Values.extraContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+
+      volumes:
+        - name: pelican-config
+          configMap:
+            name: {{ $fullname }}-pelican-config
+
+        # Pelican's database and other state
+        - name: database
+          persistentVolumeClaim:
+            claimName: {{ .Values.database.persistence.existingClaim | default (printf "%s-database" $fullname) }}
+
+        {{- if .Values.logging.persistence.enabled }}
+
+        - name: logging
+          persistentVolumeClaim:
+            claimName: {{ .Values.logging.persistence.existingClaim | default (printf "%s-logging" $fullname) }}
+        {{- end }}
+
+        {{- if ne .Values.storage.type "none" }}
+
+        # The data to export
+        - name: data
+          {{- if eq .Values.storage.type "pvc" }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.storage.pvc.existingClaim | default (printf "%s-data" $fullname) }}
+          {{- else }}
+          hostPath:
+            path: {{ .Values.storage.hostPath.path }}
+            type: Directory
+          {{- end }}
+        {{- end }}
+
+        - name: issuer-keys
+          secret:
+            secretName: {{ .Values.issuerKey.existingSecret }}
+            defaultMode: 0400
+
+        # TLS certificate (from cert-manager or existing Secret)
+        - name: tls-cert
+          secret:
+            secretName: {{ include "pelican-origin.tlsSecretName" . }}
+            items:
+              - key: tls.crt
+                path: tls.crt
+                mode: 0644
+              - key: tls.key
+                path: tls.key
+                mode: 0600
+
+        {{- if .Values.oidc.enabled }}
+
+        - name: oidc-credentials
+          secret:
+            secretName: {{ .Values.oidc.existingSecret }}
+            items:
+              - key: client.id
+                path: client.id
+              - key: client.secret
+                path: client.secret
+        {{- end }}
+
+        {{- if .Values.webPassword.existingSecret }}
+
+        - name: web-passwd
+          secret:
+            secretName: {{ .Values.webPassword.existingSecret }}
+            items:
+              - key: {{ .Values.webPassword.key }}
+                path: server-web-passwd
+                mode: 0600
+        {{- end }}
+
+        {{- if .Values.origin.s3.existingSecret }}
+
+        - name: s3-credentials
+          secret:
+            secretName: {{ .Values.origin.s3.existingSecret }}
+            items:
+              - key: {{ .Values.origin.s3.accessKey }}
+                path: access.key
+              - key: {{ .Values.origin.s3.secretKey }}
+                path: secret.key
+        {{- end }}
+
+        {{- if .Values.xrootd.extraConfig }}
+
+        - name: xrootd-config
+          configMap:
+            name: {{ $fullname }}-xrootd
+        {{- end }}
+
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}

@@ -1,0 +1,45 @@
+{{- $fullname := include "pelican-origin.fullname" . -}}
+Pelican Origin {{ .Values.origin.image.tag | default .Chart.AppVersion }} has been deployed.
+
+  Release:    {{ .Release.Name }}
+  Namespace:  {{ .Release.Namespace }}
+  Web UI:     https://{{ .Values.serverHostname }}{{ if ne (int .Values.server.webPort) 443 }}:{{ .Values.server.webPort }}{{ end }}/
+  Federation: {{ .Values.federation.discoveryUrl }}
+  Exports:
+{{- range .Values.origin.exports }}
+    {{ .FederationPrefix }}
+{{- end }}
+
+Next steps:
+
+1. Point DNS for {{ .Values.serverHostname }} at the origin, if you have not already.
+   The origin restarts until it can reach itself at that name.
+{{- if not .Values.hostNetwork }}
+
+     kubectl -n {{ .Release.Namespace }} get service {{ $fullname }}
+{{- end }}
+
+2. Check that the origin is running:
+
+     kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+{{- if .Values.logging.persistence.enabled }}
+     kubectl -n {{ .Release.Namespace }} exec deploy/{{ $fullname }} -c pelican-origin -- tail -f /var/log/pelican/pelican.log
+{{- else }}
+     kubectl -n {{ .Release.Namespace }} logs deploy/{{ $fullname }} -c pelican-origin -f
+{{- end }}
+
+3. Complete the origin's registration with the federation.  If the origin still
+   needs you to, it writes a link to open in your browser:
+
+     kubectl -n {{ .Release.Namespace }} exec deploy/{{ $fullname }} -c pelican-origin -- cat /etc/pelican/server-registration-completion-link
+{{- if .Values.oidc.enabled }}
+
+Register this callback URL with your OIDC provider:
+
+  https://{{ .Values.serverHostname }}{{ if ne (int .Values.server.webPort) 443 }}:{{ .Values.server.webPort }}{{ end }}/api/v1.0/auth/oauth/callback
+{{- end }}
+
+PVCs created by this chart are annotated with helm.sh/resource-policy=keep and
+will NOT be deleted on uninstall.
+
+For more information: https://docs.pelicanplatform.org/

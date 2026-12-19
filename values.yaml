@@ -1,0 +1,265 @@
+# -- (Required) External FQDN of the origin server
+serverHostname: ""
+# -- (Required) Name the origin is displayed under in the federation.
+# -- For the OSDF, this is the Topology resource name.
+sitename: ""
+
+# -- Federation configuration
+federation:
+  # -- Discovery URL for the federation (OSDF default)
+  discoveryUrl: "https://osg-htc.org"
+
+# -- What the origin serves, and the container that serves it
+origin:
+  # -- (Required) Pelican storage backend: posix, posixv2, s3, s3v2, https,
+  # -- httpsv2, globus, globusv2, ssh, pstore, or xroot.
+  # -- The chart has dedicated settings for the posix and s3 families; configure
+  # -- the others through extraPelicanConfig.
+  storageType: ""
+  # -- (Required) Namespaces to export.  Entries are copied verbatim into
+  # -- Pelican's Origin.Exports, so use Pelican's own key names:
+  # -- https://docs.pelicanplatform.org/parameters#Origin-Exports
+  exports: []
+  #   - FederationPrefix: /my-namespace
+  #     StoragePrefix: /data            # posix: a directory on a mounted volume
+  #     Capabilities: ["PublicReads", "Listings", "DirectReads"]
+  #   - FederationPrefix: /my-bucket
+  #     S3Bucket: my-bucket             # s3
+  #     Capabilities: ["Reads", "Writes", "Listings", "DirectReads"]
+  # -- Settings for the s3 and s3v2 storage types
+  s3:
+    # -- URL of the S3 endpoint (required for s3)
+    serviceUrl: ""
+    region: ""
+    # -- "path" or "virtual"
+    urlStyle: path
+    # -- Name of an existing Secret with the bucket credentials.  Leave empty
+    # -- for public buckets.  Used by every export that does not set its own
+    # -- S3AccessKeyfile and S3SecretKeyfile.
+    existingSecret: ""
+    # -- Keys within the Secret
+    accessKey: access.key
+    secretKey: secret.key
+  # -- Access files as the mapped user instead of the xrootd user (posix only)
+  multiuser: false
+  # -- Limit on concurrent IO (e.g. 40), to protect the storage behind the origin
+  concurrency: ""
+  # -- How long to let transfers drain before stopping the pod, in seconds
+  shutdownTimeoutSeconds: 75
+  # -- Origin container image
+  image:
+    repository: hub.osg-htc.org/pelican_platform/osdf-origin
+    # -- Defaults to the chart's appVersion
+    tag: ""
+    pullPolicy: IfNotPresent
+  # -- Sized for a production OSDF origin; a small origin can use much less.
+  resources:
+    requests:
+      cpu: "4"
+      memory: "16Gi"
+    limits:
+      cpu: "4"
+      memory: "20Gi"
+
+# -- Volume holding the data to export.  Needed for posix storage types only.
+storage:
+  # -- "none", "pvc", or "hostPath"
+  type: none
+  # -- Where the volume is mounted; each export's StoragePrefix goes at or below this.
+  mountPath: /data
+  # -- Mount read-only.  Recommended if no export has the Writes capability.
+  readOnly: false
+  # -- Set to HostToContainer if the host mounts or remounts filesystems
+  # -- (autofs, NFS, CIFS) below a hostPath.
+  mountPropagation: ""
+  # -- PVC configuration when type is "pvc"
+  pvc:
+    # -- Name of an existing PVC to serve; if not set, will create a new, empty
+    # -- PVC using the parameters below.
+    existingClaim: ""
+    # -- Storage class for a new PVC; required unless using existingClaim.
+    storageClass: ""
+    size: 100Gi
+    accessMode: ReadWriteOnce
+  # -- Host path configuration when type is "hostPath"
+  hostPath:
+    # -- Path of an existing directory on the node; must be specified.
+    path: ""
+
+# -- Issuer key configuration
+issuerKey:
+  # -- (Required) Name of an existing Secret containing the issuer key.
+  # -- The whole Secret is mounted as Pelican's key directory: every entry must
+  # -- be named *.pem, and the first in alphabetical order signs new tokens.
+  existingSecret: ""
+
+# -- Built-in token issuer, for exports that are not entirely public.
+# -- Requires oidc.enabled.
+issuer:
+  enabled: false
+  # -- Who may do what.  Copied verbatim into Issuer.AuthorizationTemplates:
+  # -- https://docs.pelicanplatform.org/parameters#Issuer-AuthorizationTemplates
+  authorizationTemplates: []
+  #   - prefix: /
+  #     actions: [read, create, modify]
+  #     groups: ["my-group"]
+
+tls:
+  certManager:
+    # -- Create a cert-manager Certificate resource.  If true, you must fill
+    # -- out the issuerRef section and leave existingSecret blank.
+    enabled: true
+    issuerRef:
+      # -- Name of the ClusterIssuer or Issuer
+      name: letsencrypt-prod
+      # -- Kind: ClusterIssuer or Issuer
+      kind: ClusterIssuer
+    # -- Additional DNS Subject Alternative Names for the certificate (serverHostname is always included)
+    dnsNames: []
+  # -- Use an existing TLS Secret instead of cert-manager;
+  # -- if this is set, tls.certManager.enabled must be false.
+  existingSecret: ""
+
+# -- Logging volume
+logging:
+  persistence:
+    # -- Write logs to a file on a dedicated PVC at /var/log/pelican.
+    # -- When false, logs go to the container's output (kubectl logs) instead.
+    enabled: true
+    # -- Name of an existing PVC to use for logs; if not set, will create
+    # -- a new PVC using the storageClass and size parameters below.
+    existingClaim: ""
+    # -- Storage class for a new PVC; required unless using existingClaim.
+    storageClass: ""
+    size: 10Gi
+
+# -- Pelican logging runtime settings.
+loggingConfig:
+  # -- Global Pelican log level
+  level: info
+  # -- Per-subsystem origin log levels
+  origin: {}
+  #   Xrootd: debug
+  #   Scitokens: debug
+  # -- Overrides for Pelican's built-in log rotation (Logging.Rotation).
+  # -- The defaults keep about 1GB of logs for up to 30 days.
+  rotation: {}
+  #   MaxSize: 500MB
+  #   MaxRetentionSize: 8GB
+
+# -- Volume for Pelican's database and other state, at /var/lib/pelican
+database:
+  persistence:
+    # -- Name of an existing PVC to use for the database; if not set, will create
+    # -- a new PVC using the storageClass and size parameters below.
+    existingClaim: ""
+    # -- Storage class for a new PVC; required unless using existingClaim.
+    storageClass: ""
+    size: 8Gi
+
+# -- OIDC login for the web UI and the built-in issuer.
+# -- Either this or webPassword (or both) must be configured.
+oidc:
+  enabled: false
+  # -- Name of an existing Secret with keys "client.id" and "client.secret"
+  existingSecret: ""
+  # -- Pelican usernames that administer the origin.  Since Pelican v7.27 these
+  # -- are not CILogon identifiers (http://cilogon.org/...); see the README.
+  adminUsers: []
+  # -- Groups whose members administer the origin
+  adminGroups: []
+
+# -- Password for the web UI's "admin" account
+webPassword:
+  # -- Name of an existing Secret containing the web UI password file
+  existingSecret: ""
+  # -- Key within the Secret
+  key: server-web-passwd
+
+# -- Use host networking for the pod
+hostNetwork: false
+
+# -- Network policy
+networkPolicy:
+  enabled: true
+
+# -- Server process settings
+server:
+  # -- Data transfer port.  Not used by the storage types that run without
+  # -- XRootD (posixv2, s3v2, httpsv2, globusv2, ssh, pstore): those serve data
+  # -- on webPort.
+  originPort: 8443
+  # -- Web UI and API port
+  webPort: 443
+  # -- How long to wait for components to start.  This covers the time for
+  # -- serverHostname to become reachable; see "Startup" in the README.
+  startupTimeout: 60s
+  # -- Resolve serverHostname to the pod itself, inside the pod.  Enable this if
+  # -- pods cannot reach the cluster's own load balancer addresses.
+  resolveHostnameLocally: false
+  # -- Enable the pprof runtime profiling endpoint (https://pkg.go.dev/runtime/pprof)
+  enablePprof: false
+
+# -- Service configuration
+service:
+  type: LoadBalancer
+  # -- Request a specific load balancer IP
+  loadBalancerIP: ""
+  externalTrafficPolicy: Local
+  # -- Extra annotations (e.g. external-dns, metallb)
+  annotations: {}
+
+# -- XRootD configuration
+xrootd:
+  # -- Raw xrootd.conf content (creates a ConfigMap and mounts it)
+  extraConfig: ""
+
+# -- Probes for the origin container.  A readinessProbe can keep the origin from
+# -- ever starting; see "Startup" in the README before adding one.
+startupProbe: {}
+livenessProbe: {}
+readinessProbe: {}
+
+# -- Node selector for pod scheduling
+nodeSelector: {}
+
+# -- Tolerations for pod scheduling
+tolerations: []
+
+# -- Affinity rules for pod scheduling
+affinity: {}
+
+# -- Additional pod annotations
+podAnnotations: {}
+
+# -- Pod-level security context (fsGroup, runAsUser, etc.)
+podSecurityContext: {}
+#   fsGroup: 10940
+#   fsGroupChangePolicy: OnRootMismatch
+
+# -- Security context for the pelican-origin container
+securityContext: {}
+
+# -- Extra environment variables for the pelican-origin container
+extraEnv: []
+
+# -- Extra volumes to add to the pod
+extraVolumes: []
+
+# -- Extra volume mounts for the pelican-origin container
+extraVolumeMounts: []
+
+# -- Extra containers to add to the pod (e.g. sssd, a Kerberos ticket renewer)
+extraContainers: []
+
+# -- Additional Pelican configuration (YAML map).  Loaded after all
+# -- chart-managed settings, so it can override them.
+extraPelicanConfig: {}
+
+# -- Debugging: set this to true to sleep instead of starting the origin
+sleep: false
+
+# -- Override the chart name
+nameOverride: ""
+# -- Override the full release name
+fullnameOverride: ""

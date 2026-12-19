@@ -1,0 +1,125 @@
+name: Publish Helm Chart
+
+# Pushes the chart to the CI repo, pelican-ci, on every push to main and on
+# every release tag.  Charts reach the release repo, pelican_platform, only
+# through promote.yaml, which a person must approve.
+#
+#   push to main      ->  pelican-ci/pelican-origin:<Chart.yaml version>-dev.<run>+<sha>
+#   tag v<X.Y.Z>      ->  pelican-ci/pelican-origin:<X.Y.Z>
+#
+# A tag must match the version in Chart.yaml, and a release version is
+# pushed only once.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v[0-9]*.[0-9]*.[0-9]*"]
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: hub.osg-htc.org
+  CI_REPO: hub.osg-htc.org/pelican-ci
+
+jobs:
+  publish:
+    name: Package and push
+    if: github.repository_owner == 'PelicanPlatform'
+    environment: harbor-ci
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e  # v5.1.0
+
+      - name: Set up ORAS
+        run: .github/scripts/install-oras.sh
+
+      - name: Determine the chart version
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          SHA: ${{ github.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          chart_version=$(helm show chart . | awk '$1 == "version:" {print $2}')
+          if [[ "${REF_TYPE}" == "tag" ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            if [[ "${version}" != "${chart_version}" ]]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} does not match version ${chart_version} in Chart.yaml"
+              exit 1
+            fi
+          else
+            # The run number orders dev builds; the commit is build metadata.
+            version="${chart_version}-dev.${RUN_NUMBER}+${SHA:0:7}"
+          fi
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "Chart version: ${version}"
+
+      - name: Test the chart
+        run: ci/test.sh
+
+      - name: Package the chart
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: helm package . --version "${VERSION}"
+
+      # The credentials go through the environment, not into the script text:
+      # Harbor robot account names contain "$", which the shell would expand.
+      - name: Log in to OSG Harbor
+        env:
+          REGISTRY_USERNAME: ${{ secrets.PELICAN_HARBOR_PUSH_USER }}
+          REGISTRY_PASSWORD: ${{ secrets.PELICAN_HARBOR_PUSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          printf '%s' "${REGISTRY_PASSWORD}" | \
+            helm registry login "${REGISTRY}" --username "${REGISTRY_USERNAME}" --password-stdin
+          printf '%s' "${REGISTRY_PASSWORD}" | \
+            oras login "${REGISTRY}" --username "${REGISTRY_USERNAME}" --password-stdin
+
+      # Re-running a tag's build would otherwise replace the chart that
+      # reviewers may already have seen, or promoted.
+      - name: Check that a release version is new
+        if: github.ref_type == 'tag'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          ref="${CI_REPO}/pelican-origin:${VERSION}"
+          if output=$(oras manifest fetch --descriptor "${ref}" 2>&1); then
+            echo "::error::${ref} already exists, as $(jq -r .digest <<< "${output}"); cut a new tag instead"
+            exit 1
+          elif ! grep -qi 'not found' <<< "${output}"; then
+            echo "::error::Could not check for ${ref}: ${output}"
+            exit 1
+          fi
+
+      - name: Push the chart
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          output=$(helm push "pelican-origin-${VERSION}.tgz" "oci://${CI_REPO}" 2>&1)
+          echo "${output}"
+          digest=$(awk '$1 == "Digest:" {print $2}' <<< "${output}")
+          # OCI tags cannot contain "+", so Helm stores it as "_".
+          {
+            echo "## Published pelican-origin ${VERSION}"
+            echo
+            echo "- \`${CI_REPO}/pelican-origin:${VERSION//+/_}\`"
+            echo "- \`${digest}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"

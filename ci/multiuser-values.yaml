@@ -1,0 +1,61 @@
+# Several shared filesystems, accessed as the user each token maps to.  User
+# accounts come from an sssd sidecar.
+serverHostname: multiuser-origin.example.org
+sitename: EXAMPLE_MULTIUSER_ORIGIN
+
+origin:
+  storageType: posix
+  multiuser: true
+  concurrency: 40
+  exports:
+    - FederationPrefix: /example/home
+      StoragePrefix: /export/home
+      Capabilities: ["Reads", "Writes", "Listings", "DirectReads"]
+    - FederationPrefix: /example/projects
+      StoragePrefix: /export/projects
+      Capabilities: ["Reads", "Writes", "Listings", "DirectReads"]
+
+extraVolumes:
+  - name: home
+    hostPath: {path: /mnt/home, type: Directory}
+  - name: projects
+    hostPath: {path: /mnt/projects, type: Directory}
+  - name: sssd-config
+    secret: {secretName: origin-sssd-conf, defaultMode: 0600}
+  - name: sssd-sockets
+    emptyDir: {}
+
+extraVolumeMounts:
+  - {name: home, mountPath: /export/home}
+  - {name: projects, mountPath: /export/projects}
+  - {name: sssd-sockets, mountPath: /var/lib/sss/pipes}
+
+extraContainers:
+  - name: sssd
+    image: hub.osg-htc.org/opensciencegrid/sssd:23-release
+    volumeMounts:
+      - {name: sssd-config, mountPath: /etc/sssd/sssd.conf, subPath: sssd.conf}
+      - {name: sssd-sockets, mountPath: /var/lib/sss/pipes}
+
+extraPelicanConfig:
+  Origin:
+    ScitokensMapSubject: true
+
+issuerKey:
+  existingSecret: origin-issuer-key
+
+webPassword:
+  existingSecret: origin-web-passwd
+
+tls:
+  certManager:
+    enabled: false
+  existingSecret: origin-tls
+
+logging:
+  persistence:
+    storageClass: standard
+
+database:
+  persistence:
+    storageClass: standard

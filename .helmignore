@@ -1,0 +1,13 @@
+# Patterns to ignore when building packages.
+.git
+.github
+.gitignore
+.helmignore
+AGENTS.md
+ci/
+*.tgz
+*.swp
+*.bak
+*.tmp
+*~
+.DS_Store

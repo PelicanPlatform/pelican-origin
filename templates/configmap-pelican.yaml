@@ -1,0 +1,121 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "pelican-origin.fullname" . }}-pelican-config
+  labels:
+    {{- include "pelican-origin.labels" . | nindent 4 }}
+data:
+  # Pelican merges these files in order, so later files override earlier ones.
+
+  # Settings that follow from how the chart lays out the container.
+  00-base.yaml: |
+    IssuerKeysDirectory: /etc/pelican/issuer-keys
+
+    Server:
+      # The certificate is not mounted at the default location,
+      # /etc/pelican/certificates, because that would make the directory
+      # read-only and Pelican may need to write its own CA there.
+      TLSCertificateChain: /etc/pelican/cert-orig/tls.crt
+      TLSKey: /etc/pelican/cert-orig/tls.key
+      DbLocation: /var/lib/pelican/pelican.sqlite
+
+    Topology:
+      DisableOriginX509: true
+
+  # Settings from the chart's values.
+  50-instance.yaml: |
+    Federation:
+      DiscoveryUrl: {{ .Values.federation.discoveryUrl | quote }}
+
+    Server:
+      Hostname: {{ .Values.serverHostname | quote }}
+      WebPort: {{ .Values.server.webPort }}
+      StartupTimeout: {{ .Values.server.startupTimeout | quote }}
+      EnablePprof: {{ .Values.server.enablePprof }}
+      {{- if .Values.webPassword.existingSecret }}
+      UIPasswordFile: /etc/pelican/server-web-passwd
+      {{- end }}
+      {{- with .Values.oidc.adminUsers }}
+      UIAdminUsers:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.oidc.adminGroups }}
+      AdminGroups:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+
+    Origin:
+      Port: {{ .Values.server.originPort }}
+      StorageType: {{ .Values.origin.storageType }}
+      {{- if hasPrefix "s3" .Values.origin.storageType }}
+      {{- with .Values.origin.s3 }}
+      {{- if .serviceUrl }}
+      S3ServiceUrl: {{ .serviceUrl | quote }}
+      {{- end }}
+      {{- if .region }}
+      S3Region: {{ .region | quote }}
+      {{- end }}
+      S3UrlStyle: {{ .urlStyle }}
+      {{- if .existingSecret }}
+      S3AccessKeyfile: /etc/pelican/s3/access.key
+      S3SecretKeyfile: /etc/pelican/s3/secret.key
+      {{- end }}
+      {{- end }}
+      {{- end }}
+      {{- if .Values.origin.multiuser }}
+      Multiuser: true
+      {{- end }}
+      {{- if .Values.origin.concurrency }}
+      Concurrency: {{ int .Values.origin.concurrency }}
+      {{- end }}
+      {{- if .Values.oidc.enabled }}
+      EnableOIDC: true
+      {{- end }}
+      {{- if .Values.issuer.enabled }}
+      EnableIssuer: true
+      {{- end }}
+      Exports:
+        {{- toYaml .Values.origin.exports | nindent 8 }}
+
+    {{- if .Values.oidc.enabled }}
+
+    OIDC:
+      ClientIDFile: /etc/pelican/oidc/client.id
+      ClientSecretFile: /etc/pelican/oidc/client.secret
+
+    Issuer:
+      GroupSource: oidc
+      {{- with .Values.issuer.authorizationTemplates }}
+      AuthorizationTemplates:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
+
+    Logging:
+      Level: {{ .Values.loggingConfig.level | quote }}
+      {{- if .Values.logging.persistence.enabled }}
+      LogLocation: /var/log/pelican/pelican.log
+      {{- end }}
+      {{- with .Values.loggingConfig.origin }}
+      Origin:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.loggingConfig.rotation }}
+      Rotation:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+
+    Xrootd:
+      Sitename: {{ .Values.sitename | quote }}
+      # Leave 15s between the end of draining and Kubernetes killing the pod
+      ShutdownTimeout: {{ max (sub (int .Values.origin.shutdownTimeoutSeconds) 15) 0 }}s
+      {{- if .Values.xrootd.extraConfig }}
+      ConfigFile: /etc/pelican/xrootd.conf
+      {{- end }}
+
+  {{- with .Values.extraPelicanConfig }}
+
+  # Verbatim from extraPelicanConfig.
+  90-extra.yaml: |
+    {{- toYaml . | nindent 4 }}
+  {{- end }}

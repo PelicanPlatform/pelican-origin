@@ -1,0 +1,17 @@
+apiVersion: v2
+name: pelican-origin
+description: A Helm chart for deploying a Pelican Platform origin
+type: application
+version: "0.1.0"
+appVersion: "v26.0.3"
+home: https://pelicanplatform.org
+sources:
+  - https://github.com/PelicanPlatform/pelican
+  - https://github.com/opensciencegrid/tiger-osg-config
+keywords:
+  - pelican
+  - osdf
+  - origin
+  - xrootd
+maintainers:
+  - name: OSDF Operations
