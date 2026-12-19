@@ -45,5 +45,10 @@ See [.github/workflows/README.md](.github/workflows/README.md).
 
 - Every check in `pelican-origin.validateRequiredValues` has a matching `expect_error` line in `ci/test.sh`.
 - Check Pelican settings against `docs/parameters.yaml` at the release tag in `appVersion`.
-- `ci/test.sh` only renders templates.
-  For changes to mounts, ports, or configuration, also install the chart on a disposable cluster with a private federation, so that tests do not register with the OSDF.
+- `ci/test.sh` only renders templates; `ci/e2e.sh` installs the chart in a throwaway k3s cluster with its own federation and moves data through it.
+  Run both before pushing; CI runs the E2E test on every pull request and before every publish.
+- When a feature needs a running origin to check, add it to `ci/e2e.sh` and the values in `ci/e2e/`.
+- The E2E test must never reach a real federation.
+  The default `osdf-origin` image uses the OSDF's production redirector and monitoring hosts whatever the discovery URL, so the test runs the `origin` image, and its pods have no route out of the cluster.
+- The E2E test never disables TLS verification: every component trusts the test CA instead.
+  A test that only passes with `TLSSkipVerify` is hiding a problem users will have with private CAs.

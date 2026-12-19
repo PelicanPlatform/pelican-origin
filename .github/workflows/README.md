@@ -5,7 +5,8 @@ These follow the release process of [Pelican's own workflows](https://github.com
 | Workflow | Runs on | Does |
 |---|---|---|
 | `ci.yaml` | pull requests, pushes to `main` | Runs `ci/test.sh` |
-| `publish.yaml` | pushes to `main`, `v<X.Y.Z>` tags | Tests, then pushes to `hub.osg-htc.org/pelican-ci` |
+| `e2e.yaml` | pull requests; called by `publish.yaml` | Runs `ci/e2e.sh` |
+| `publish.yaml` | pushes to `main`, `v<X.Y.Z>` tags | Runs `e2e.yaml` and `ci/test.sh`, then pushes to `hub.osg-htc.org/pelican-ci` |
 | `promote.yaml` | manual, with a version | After approval, copies that version from `pelican-ci` to `hub.osg-htc.org/pelican_platform` |
 
 `publish.yaml` versions a push to `main` as `<Chart.yaml version>-dev.<run number>+<commit>`, and a tag as the tag without its `v`.

@@ -30,6 +30,7 @@ origin:
   s3:
     # -- URL of the S3 endpoint (required for s3)
     serviceUrl: ""
+    # -- Not yet honored by the s3 storage type; see the README
     region: ""
     # -- "path" or "virtual"
     urlStyle: path

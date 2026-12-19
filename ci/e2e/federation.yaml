@@ -1,0 +1,64 @@
+# A federation of one director and one registry, for the origins to join.
+# It runs from the origin image, through the image's entrypoint, so that it
+# trusts the test CA the same way the origins do: from /certs.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: fed}
+spec:
+  dnsNames: [fed.e2e.svc.cluster.local]
+  secretName: fed-tls
+  issuerRef: {name: e2e-ca, kind: ClusterIssuer}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: fed}
+data:
+  fed.yaml: |
+    Federation:
+      DiscoveryUrl: https://fed.e2e.svc.cluster.local
+    Server:
+      Hostname: fed.e2e.svc.cluster.local
+      WebPort: 443
+      TLSCertificateChain: /etc/pelican/tls/tls.crt
+      TLSKey: /etc/pelican/tls/tls.key
+      UIPasswordFile: /etc/pelican/web/server-web-passwd
+    OIDC:
+      ClientIDFile: /etc/pelican/oidc/client.id
+      ClientSecretFile: /etc/pelican/oidc/client.secret
+    Registry:
+      RequireOriginApproval: false
+      RequireCacheApproval: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: fed}
+spec:
+  selector: {matchLabels: {app: fed}}
+  template:
+    metadata: {labels: {app: fed}}
+    spec:
+      containers:
+        - name: fed
+          image: "@IMAGE@"
+          command: [/entrypoint.sh, pelican-server, serve, --module, "director,registry"]
+          volumeMounts:
+            - {name: config, mountPath: /etc/pelican/config.d/50-fed.yaml, subPath: fed.yaml}
+            - {name: tls, mountPath: /etc/pelican/tls}
+            - {name: web, mountPath: /etc/pelican/web}
+            - {name: oidc, mountPath: /etc/pelican/oidc}
+            - {name: key, mountPath: /etc/pelican/issuer-keys}
+            - {name: ca, mountPath: /certs}
+      volumes:
+        - {name: config, configMap: {name: fed}}
+        - {name: tls, secret: {secretName: fed-tls}}
+        - {name: web, secret: {secretName: e2e-web-password}}
+        - {name: oidc, secret: {secretName: e2e-oidc}}
+        - {name: key, secret: {secretName: fed-issuer-key}}
+        - {name: ca, configMap: {name: e2e-ca}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: fed}
+spec:
+  selector: {app: fed}
+  ports: [{name: https, port: 443}]
