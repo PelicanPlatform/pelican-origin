@@ -134,7 +134,9 @@ if docker container inspect "${CLUSTER}" > /dev/null 2>&1; then
   fail "a container named ${CLUSTER} already exists; remove it or set E2E_CLUSTER"
 fi
 docker pull -q "${K3S_IMAGE}" > /dev/null
-docker run -d --name "${CLUSTER}" --privileged --tmpfs /run --tmpfs /var/run \
+# Without "--dns-search .", pods inherit the host's DNS search domain, and look
+# up even in-cluster names outside the cluster, which hangs (see below).
+docker run -d --name "${CLUSTER}" --dns-search . --privileged --tmpfs /run --tmpfs /var/run \
   -p 127.0.0.1::6443 "${K3S_IMAGE}" server --disable traefik --disable metrics-server \
   --tls-san 127.0.0.1 > /dev/null
 port=$(docker port "${CLUSTER}" 6443/tcp | head -n 1 | sed 's/.*://')
