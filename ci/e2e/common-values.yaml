@@ -3,7 +3,8 @@ federation:
   discoveryUrl: https://fed.e2e.svc.cluster.local
 origin:
   # Not the default osdf-origin image: whatever the discovery URL, that one
-  # defaults to the OSDF's production redirector and monitoring hosts.
+  # defaults to the OSDF's production redirector and monitoring hosts.  The
+  # multiuser origin does run it, with those turned off.
   image: {repository: hub.osg-htc.org/pelican_platform/origin}
   resources:
     requests: {cpu: 100m, memory: 256Mi}

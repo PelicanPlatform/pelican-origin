@@ -1,0 +1,32 @@
+# XRootD backend, accessing files as the token's subject.
+sitename: E2E_MULTIUSER
+serverHostname: multiuser-pelican-origin.e2e.svc.cluster.local
+origin:
+  storageType: posix
+  multiuser: true
+  # The chart's default image, so that the test covers it too.  It differs from
+  # the one in common-values.yaml only in its OSDF defaults, turned off below.
+  image: {repository: hub.osg-htc.org/pelican_platform/osdf-origin}
+  exports:
+    - FederationPrefix: /e2e/multiuser
+      StoragePrefix: /data
+      Capabilities: [Reads, Writes, Listings, DirectReads]
+storage:
+  type: pvc
+  pvc: {storageClass: local-path, size: 1Gi}
+issuerKey: {existingSecret: multiuser-issuer-key}
+webPassword: {existingSecret: e2e-web-password}
+extraPelicanConfig:
+  Origin: {ScitokensMapSubject: true}
+  Xrootd: {ManagerHost: "", SummaryMonitoringHost: "", DetailedMonitoringHost: ""}
+# The image's own users and groups, plus alice and bob.  (These lists replace
+# the ones in common-values.yaml, so the test CA is repeated here.)
+extraVolumes:
+  - name: e2e-ca
+    configMap: {name: e2e-ca}
+  - name: e2e-users
+    configMap: {name: e2e-users}
+extraVolumeMounts:
+  - {name: e2e-ca, mountPath: /certs}
+  - {name: e2e-users, mountPath: /etc/passwd, subPath: passwd}
+  - {name: e2e-users, mountPath: /etc/group, subPath: group}
