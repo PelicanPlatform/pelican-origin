@@ -2,7 +2,8 @@ name: Promote Helm Chart
 
 # Copies a released chart version from the CI repo, pelican-ci, where
 # publish.yaml pushed it, to the release repo, pelican_platform, once a
-# reviewer for the chart-promotion environment approves.
+# reviewer for the harbor-promote environment, which holds the release
+# credentials, approves.
 #
 # The chart is copied by digest, so what lands in pelican_platform is
 # exactly what CI built and the reviewer saw, not a rebuild.
@@ -32,8 +33,8 @@ env:
 
 jobs:
   # Determine what to promote, and list it in the run summary for the
-  # reviewers.  This must be its own job, because none of a job's steps run
-  # until its environment's reviewers approve it.
+  # reviewers.  This must be its own job, because none of the promote job's
+  # steps run until harbor-promote's reviewers approve it.
   validate:
     name: Validate ${{ inputs.version }}
     if: github.repository_owner == 'PelicanPlatform'
@@ -94,14 +95,20 @@ jobs:
             echo "- \`${digest}\`"
           } | tee -a "${GITHUB_STEP_SUMMARY}"
 
-  approve:
-    name: Approve ${{ inputs.version }}
+  # The approval guards the environment that holds the release credentials,
+  # so that no workflow, this one or another, can use them unapproved.
+  promote:
+    name: Promote ${{ inputs.version }}
     needs: validate
-    environment: chart-promotion
+    environment: harbor-promote
     permissions:
+      contents: read
       # Read the run's review history.
       actions: read
     runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+      DIGEST: ${{ needs.validate.outputs.digest }}
     steps:
       - name: Record and check the approval
         env:
@@ -110,7 +117,7 @@ jobs:
           set -euo pipefail
 
           reviews=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals" \
-            | jq '[.[] | select(any(.environments[]; .name == "chart-promotion"))]')
+            | jq '[.[] | select(any(.environments[]; .name == "harbor-promote"))]')
 
           {
             echo "## Approval"
@@ -122,22 +129,12 @@ jobs:
           } | tee -a "${GITHUB_STEP_SUMMARY}"
 
           # The environment's protection rules pass without an approval if it
-          # has no required reviewers, e.g., because GitHub created it when
-          # this workflow first referred to it.
+          # has no required reviewers, e.g., because they were removed.
           if ! jq -e 'any(.[]; .state == "approved")' <<< "${reviews}" > /dev/null; then
-            echo "::error::Found no approval; does chart-promotion have required reviewers?"
+            echo "::error::Found no approval; does harbor-promote have required reviewers?"
             exit 1
           fi
 
-  promote:
-    name: Promote ${{ inputs.version }}
-    needs: [validate, approve]
-    environment: harbor-promote
-    runs-on: ubuntu-latest
-    env:
-      VERSION: ${{ inputs.version }}
-      DIGEST: ${{ needs.validate.outputs.digest }}
-    steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
